@@ -19,7 +19,8 @@ const app = express()
 const PORT = process.env.PORT || 5000
 
 app.set('trust proxy', 1)
-app.use(cors({ origin: CLIENT_URL }))
+// Content-Disposition is exposed so the browser can read the download's file name
+app.use(cors({ origin: CLIENT_URL, exposedHeaders: ['Content-Disposition'] }))
 app.use(ensureConnected)
 // Stripe needs the raw body to check its signature, so the webhook goes before express.json()
 app.use('/payments/webhook', webhookRouter)
