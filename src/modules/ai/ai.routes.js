@@ -1,5 +1,4 @@
-import Anthropic from '@anthropic-ai/sdk'
-import { jsonSchemaOutputFormat } from '@anthropic-ai/sdk/helpers/json-schema'
+import { GoogleGenAI } from '@google/genai'
 import { Router } from 'express'
 import { rateLimit } from 'express-rate-limit'
 import { productsCollection } from '../../db.js'
@@ -8,10 +7,10 @@ import { asyncHandler, cleanText, escapeRegex, toObjectId } from '../../utils/he
 const router = Router()
 
 // The key stays on the server. Without it, recommendations fall back to keyword matching.
-const client = process.env.ANTHROPIC_API_KEY
-    ? new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY, timeout: 30000, maxRetries: 1 })
+const client = process.env.GEMINI_API_KEY
+    ? new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY })
     : null
-const MODEL = process.env.AI_MODEL || 'claude-haiku-5-5'
+const MODEL = process.env.AI_MODEL || 'gemini-3.5-flash-lite'
 
 const STOP_WORDS = new Set(['the', 'and', 'for', 'with', 'that', 'this', 'from', 'want', 'need', 'some', 'something', 'under', 'over', 'about', 'like', 'looking', 'find', 'best', 'good', 'a', 'an', 'to', 'of', 'in', 'on', 'my', 'me', 'i'])
 const PROJECTION = { fileKey: 0, fileName: 0, rejectionReason: 0, description: 0 }
@@ -51,7 +50,8 @@ const keywordFallback = (matched, notice) => ({
     recommendations: matched.slice(0, 6).map((product) => ({ product, reason: `Matches your search in ${product.categoryName}.` })),
 })
 
-const outputFormat = jsonSchemaOutputFormat({
+// The model must answer in this JSON shape
+const OUTPUT_SCHEMA = {
     type: 'object',
     properties: {
         summary: { type: 'string', description: 'One short sentence about what was found' },
@@ -70,7 +70,17 @@ const outputFormat = jsonSchemaOutputFormat({
     },
     required: ['summary', 'recommendations'],
     additionalProperties: false,
-})
+}
+
+// Reads the model's JSON and returns null when it is not the shape we asked for
+const parseAnswer = (text) => {
+    try {
+        const answer = JSON.parse(text)
+        return Array.isArray(answer?.recommendations) ? answer : null
+    } catch {
+        return null
+    }
+}
 
 const SYSTEM_PROMPT = [
     'You help buyers on PixelMart, a marketplace for digital products (templates, UI kits, code, graphics, e-books, presentations).',
@@ -103,40 +113,32 @@ router.post('/recommend', limiter, asyncHandler(async (req, res) => {
     })).join('\n')
 
     try {
-        const message = await client.messages.parse({
+        const interaction = await client.interactions.create({
             model: MODEL,
-            max_tokens: 4000,
-            output_config: { effort: 'low', format: outputFormat },
-            system: SYSTEM_PROMPT,
-            messages: [{ role: 'user', content: `Catalogue, one product per line:\n${catalogue}\n\nBuyer request: ${query}` }],
-        })
-
-        if (message.stop_reason === 'refusal' || !message.parsed_output) {
-            return res.send(keywordFallback(matched, 'The AI could not answer this request, so these are keyword matches.'))
-        }
+            system_instruction: SYSTEM_PROMPT,
+            input: `Catalogue, one product per line:\n${catalogue}\n\nBuyer request: ${query}`,
+            response_format: { type: 'text', mime_type: 'application/json', schema: OUTPUT_SCHEMA },
+            store: false,
+        }, { timeout_ms: 20000, retries: { strategy: 'none' } })
+        const answer = parseAnswer(interaction.output_text)
+        if (!answer) return res.send(keywordFallback(matched, 'The AI could not answer this request, so these are keyword matches.'))
 
         // Keep only real, approved products from the candidate list
         const byId = new Map(candidates.map((product) => [String(product._id), product]))
         const seen = new Set()
-        const recommendations = message.parsed_output.recommendations
+        const recommendations = answer.recommendations
             .filter((item) => byId.has(item.productId) && !seen.has(item.productId) && seen.add(item.productId))
             .slice(0, 6)
             .map((item) => ({ product: byId.get(item.productId), reason: cleanText(item.reason).slice(0, 240) }))
 
-        res.send({ source: 'ai', summary: cleanText(message.parsed_output.summary).slice(0, 240), recommendations })
+        res.send({ source: 'ai', summary: cleanText(answer.summary).slice(0, 240), recommendations })
     } catch (error) {
-        if (error instanceof Anthropic.RateLimitError) {
-            return res.send(keywordFallback(matched, 'The AI is busy right now, so these are keyword matches.'))
-        }
-        if (error instanceof Anthropic.AuthenticationError) {
-            console.error('AI key rejected')
-            return res.send(keywordFallback(matched, 'AI is unavailable right now, so these are keyword matches.'))
-        }
-        if (error instanceof Anthropic.APIError) {
-            console.error(`AI request failed (${error.status}):`, error.message)
-            return res.send(keywordFallback(matched, 'AI is unavailable right now, so these are keyword matches.'))
-        }
-        throw error
+        // Rate limits, a rejected key, timeouts and outages all end in keyword matches instead of an error page
+        console.error(`AI request failed (${error.status || error.name}):`, error.message)
+        const notice = error.status === 429
+            ? 'The AI is busy right now, so these are keyword matches.'
+            : 'AI is unavailable right now, so these are keyword matches.'
+        res.send(keywordFallback(matched, notice))
     }
 }))
 

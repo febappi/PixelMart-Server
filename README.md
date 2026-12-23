@@ -27,7 +27,7 @@ The Express API for PixelMart, a multi-vendor marketplace for digital products. 
 - **Reviews.** Only buyers with a paid order can review, once per product. Product ratings are recalculated on every change, and admins can remove reviews with a reason.
 - **Seller applications.** Buyers apply; admins approve (the user becomes a seller) or reject with a reason.
 - **Dashboards.** Aggregation pipelines build the buyer, seller and admin statistics: monthly revenue and earnings, best sellers, registrations and products by category.
-- **AI recommendations.** `POST /ai/recommend` picks candidates from MongoDB, asks Claude to rank them and explain why, and checks every id it returns. Without an API key it falls back to keyword matches. It is rate limited.
+- **AI recommendations.** `POST /ai/recommend` picks candidates from MongoDB, asks Google Gemini to rank them and explain why, and checks every id it returns. Without an API key it falls back to keyword matches. It is rate limited.
 - **Safety.** The last active admin cannot be demoted or blocked. Blocking a user deletes their sessions, and their tokens are refused from then on.
 
 ## How Better Auth is verified
@@ -147,7 +147,7 @@ Indexes are created on start-up (`createIndexes` in `src/db.js`): product status
 | `jose` | Verifying Better Auth JWTs |
 | `stripe` | Checkout sessions and webhook signatures |
 | `multer` | Receiving product file uploads |
-| `@anthropic-ai/sdk` | AI recommendations |
+| `@google/genai` | AI recommendations |
 | `express-rate-limit` | Rate limiting the AI endpoint |
 | `cors`, `dotenv` | CORS and environment variables |
 | `nodemon` (dev) | Restarts on changes |
@@ -176,8 +176,8 @@ stripe listen --forward-to localhost:5000/payments/webhook
 | `MONGODB_URI`, `DB_NAME` | Same database as the client |
 | `STRIPE_SECRET_KEY` | Stripe secret key (test mode: `sk_test_...`) |
 | `STRIPE_WEBHOOK_SECRET` | Signing secret of the webhook endpoint |
-| `ANTHROPIC_API_KEY` | Optional. Without it, recommendations use keyword matching |
-| `AI_MODEL` | Defaults to `claude-haiku-5-5` |
+| `GEMINI_API_KEY` | From [Google AI Studio](https://aistudio.google.com/apikey). Without it, recommendations use keyword matching |
+| `AI_MODEL` | Defaults to `gemini-3.5-flash-lite` |
 
 ## Deploying to Vercel
 
