@@ -5,7 +5,9 @@ import { CLIENT_URL } from './src/config.js'
 import { connectToMongoDB, createIndexes, ensureConnected } from './src/db.js'
 import aiRouter from './src/modules/ai/ai.routes.js'
 import categoriesRouter from './src/modules/categories/categories.routes.js'
+import couponsRouter from './src/modules/coupons/coupons.routes.js'
 import filesRouter from './src/modules/files/files.routes.js'
+import inboxRouter from './src/modules/inbox/inbox.routes.js'
 import ordersRouter from './src/modules/orders/orders.routes.js'
 import paymentsRouter from './src/modules/payments/payments.routes.js'
 import webhookRouter from './src/modules/payments/webhook.routes.js'
@@ -14,11 +16,13 @@ import reviewsRouter from './src/modules/reviews/reviews.routes.js'
 import sellerApplicationsRouter from './src/modules/sellerApplications/sellerApplications.routes.js'
 import statsRouter from './src/modules/stats/stats.routes.js'
 import usersRouter from './src/modules/users/users.routes.js'
+import verificationsRouter from './src/modules/verifications/verifications.routes.js'
 
 const app = express()
 const PORT = process.env.PORT || 5000
 
 app.set('trust proxy', 1)
+app.disable('x-powered-by')
 // Content-Disposition is exposed so the browser can read the download's file name
 app.use(cors({ origin: CLIENT_URL, exposedHeaders: ['Content-Disposition'] }))
 app.use(ensureConnected)
@@ -40,6 +44,9 @@ app.use('/payments', paymentsRouter)
 app.use('/reviews', reviewsRouter)
 app.use('/stats', statsRouter)
 app.use('/ai', aiRouter)
+app.use('/coupons', couponsRouter)
+app.use('/verifications', verificationsRouter)
+app.use('/inbox', inboxRouter)
 
 app.use((req, res) => {
     res.status(404).send({ message: 'Route not found' })

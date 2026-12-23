@@ -1,6 +1,7 @@
 import { Router } from 'express'
 import { categoriesCollection, productsCollection } from '../../db.js'
 import { asyncHandler } from '../../utils/helpers.js'
+import { LISTED } from '../products/listings.js'
 
 const router = Router()
 
@@ -9,7 +10,7 @@ router.get('/', asyncHandler(async (req, res) => {
     const [categories, counts] = await Promise.all([
         categoriesCollection.find({ isActive: true }).sort({ order: 1, name: 1 }).toArray(),
         productsCollection.aggregate([
-            { $match: { status: 'approved' } },
+            { $match: LISTED },
             { $group: { _id: '$category', count: { $sum: 1 } } },
         ]).toArray(),
     ])

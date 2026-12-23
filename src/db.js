@@ -39,6 +39,8 @@ export const createIndexes = async () => {
     await Promise.all([
         usersCollection.createIndex({ role: 1, createdAt: -1 }),
         usersCollection.createIndex({ 'sellerApplication.status': 1 }),
+        usersCollection.createIndex({ 'verification.status': 1 }, { sparse: true }),
+        usersCollection.createIndex({ 'coupons.code': 1 }, { unique: true, partialFilterExpression: { 'coupons.code': { $exists: true } } }),
         categoriesCollection.createIndex({ slug: 1 }, { unique: true }),
         productsCollection.createIndex({ status: 1, createdAt: -1 }),
         productsCollection.createIndex({ status: 1, category: 1, finalPrice: 1 }),
@@ -49,6 +51,7 @@ export const createIndexes = async () => {
         ordersCollection.createIndex({ buyerId: 1, createdAt: -1 }),
         ordersCollection.createIndex({ 'items.sellerId': 1, paymentStatus: 1 }),
         ordersCollection.createIndex({ paymentStatus: 1, paidAt: -1 }),
+        ordersCollection.createIndex({ 'coupon.code': 1, paymentStatus: 1 }, { partialFilterExpression: { 'coupon.code': { $exists: true } } }),
         ordersCollection.createIndex({ stripeSessionId: 1 }, { unique: true, sparse: true }),
         paymentsCollection.createIndex({ transactionId: 1 }, { unique: true }),
         paymentsCollection.createIndex({ status: 1, validatedAt: -1 }),

@@ -22,14 +22,18 @@ The Express API for PixelMart, a multi-vendor marketplace for digital products. 
 
 - **Server-side search, filters, sorting and pagination.** `GET /products` takes `q`, `category`, `minPrice`, `maxPrice`, `rating`, `fileType`, `sort` and `page`, all read from the URL and applied in MongoDB.
 - **Private product files.** Sellers upload the product file to `POST /files`. It is checked for type and size (4 MB) and stored in MongoDB GridFS; only its id is saved on the product. `GET /files/products/:id/download` streams it only to the seller who owns it, an admin, or a buyer with a paid order.
-- **Stripe Checkout.** Prices come from the database, never from the browser. An order is marked paid only after Stripe confirms it, through the signed webhook or the success-page check. Both paths are safe to run twice.
+- **Stripe Checkout.** Prices come from the database, never from the browser. An order is marked paid only after Stripe confirms it, through the signed webhook or the success-page check. Both paths are safe to run twice, and the order, payment and sales counts change in one transaction. A buyer has one open checkout at a time, so two tabs cannot charge twice. If a buyer pays and closes the tab, opening My purchases asks Stripe and repairs the order.
+- **Coupons.** Percentage or fixed, with an expiry date, minimum order, usage limit and one use per buyer. The rules are checked again at checkout, usage is counted from orders, and the discount is shared across the items so the 10% and 90% follow what the buyer really paid.
+- **Reviewed files only.** When a seller replaces a file, past buyers keep the last approved one until an admin approves the new one. An approval is refused if the seller changed the product while the admin was looking at it.
+- **Seller verification.** Sellers send a link that proves who they are; admins approve it, decline it with a reason, or take the badge back.
+- **Notifications.** `GET /inbox` reads them from the orders, products and reviews they describe, so nothing extra is stored except when the user last looked.
 - **Commission.** Each order item stores the price, the 10% platform commission and the seller's 90%.
 - **Reviews.** Only buyers with a paid order can review, once per product. Product ratings are recalculated on every change, and admins can remove reviews with a reason.
 - **Seller applications.** Buyers apply; admins approve (the user becomes a seller) or reject with a reason.
 - **Dashboards.** Aggregation pipelines build the buyer, seller and admin statistics: monthly revenue and earnings, best sellers, registrations and products by category.
 - **AI recommendations.** `POST /ai/recommend` picks candidates from MongoDB, asks Google Gemini to rank them and explain why, and checks every id it returns. Without an API key it falls back to keyword matches. It is rate limited.
 - **AI assistant.** `POST /ai/chat` answers the chat bubble. The model gets the recent messages, matching products and the site's own rules, may only return products and pages from those lists, and falls back to set answers and keyword matches.
-- **Safety.** The last active admin cannot be demoted or blocked. Blocking a user deletes their sessions, and their tokens are refused from then on.
+- **Safety.** The last active admin cannot be demoted or blocked. Blocking a user deletes their sessions, and their tokens are refused from then on. A blocked or demoted seller's products leave the marketplace, while past buyers keep their downloads.
 
 ## How Better Auth is verified
 
@@ -81,7 +85,7 @@ Ownership is checked inside handlers: sellers can only edit, archive or delete t
 |---|---|---|
 | GET, PATCH | `/users/me` | Own profile |
 | GET, POST, DELETE | `/users/me/wishlist[/:productId]` | Wishlist |
-| POST | `/orders/summary` | Priced order summary before payment |
+| POST | `/orders/summary` | Priced order summary before payment, with an optional `couponCode` |
 | POST | `/orders/checkout` | Creates the order and the Stripe Checkout session |
 | POST | `/orders/:id/cancel` | Closes an unpaid order after Stripe is cancelled |
 | GET | `/orders/mine` · `/orders/owned` · `/orders/:id` | Own orders and owned product ids |
@@ -91,6 +95,7 @@ Ownership is checked inside handlers: sellers can only edit, archive or delete t
 | POST, PATCH, DELETE | `/reviews[/:id]` | Write, edit, delete own review |
 | GET, POST | `/seller-applications/me` · `/seller-applications` | Own application (POST: buyers only) |
 | GET | `/stats/buyer` | Buyer dashboard |
+| GET, POST | `/inbox` · `/inbox/seen` | Notifications and menu counts; mark as read |
 
 **Sellers**
 
@@ -103,6 +108,7 @@ Ownership is checked inside handlers: sellers can only edit, archive or delete t
 | DELETE | `/products/:id` | Delete own product (only if it has no buyers) |
 | GET | `/orders/seller/sales` · `/orders/seller/earnings` | Sales and earnings |
 | GET | `/reviews/seller` · `/stats/seller` | Reviews and dashboard |
+| GET, POST | `/verifications/me` · `/verifications` | Own verification request |
 
 **Admins**
 
@@ -115,6 +121,10 @@ Ownership is checked inside handlers: sellers can only edit, archive or delete t
 | PATCH | `/products/:id/status` | Approve, reject (with reason) or archive |
 | GET | `/orders/admin` · `/payments/admin` · `/reviews/admin` | Orders, payments, reviews |
 | PATCH | `/reviews/:id/remove` | Remove a review with a reason |
+| POST | `/orders/:id/recheck` | Asks Stripe about an unpaid order |
+| GET, POST | `/coupons` | Coupons with their real usage; create one |
+| PATCH, DELETE | `/coupons/:code` | Turn on or off; delete if never used |
+| GET, PATCH | `/verifications` · `/verifications/:userId` | Review verification requests |
 | GET | `/stats/admin` | Admin dashboard |
 
 **Stripe**
@@ -129,16 +139,16 @@ The six application collections:
 
 | Collection | Holds |
 |---|---|
-| `users` | Better Auth users plus `role`, `isBlocked`, profile fields, store details, the embedded seller application and wishlist |
+| `users` | Better Auth users plus `role`, `isBlocked`, profile fields, store details, the embedded seller application, verification request and wishlist. Coupons are embedded in the admin who made them |
 | `categories` | Marketplace categories |
 | `products` | Listings with seller, prices, file id, status, sales and rating |
-| `orders` | Order items with price, commission and seller earning; payment and order status |
-| `payments` | One record per confirmed Stripe payment (transaction id, amount, how it was validated). No card data |
+| `orders` | Order items with price, commission and seller earning; the coupon used; payment and order status |
+| `payments` | One record per confirmed or failed Stripe payment (transaction id, amount, how it was validated). No card data |
 | `reviews` | Verified-purchase reviews with moderation fields |
 
 Better Auth also keeps its own `account`, `session`, `verification` and `jwks` collections, and GridFS keeps product files in `productFiles.files` and `productFiles.chunks`.
 
-Indexes are created on start-up (`createIndexes` in `src/db.js`): product status with category, price, sales and rating for Explore; seller and buyer lookups for dashboards; unique indexes on category slug, Stripe session id, transaction id, and one review per buyer per product.
+Indexes are created on start-up (`createIndexes` in `src/db.js`): product status with category, price, sales and rating for Explore; seller and buyer lookups for dashboards; unique indexes on category slug, coupon code, Stripe session id, transaction id, and one review per buyer per product.
 
 ## npm packages
 

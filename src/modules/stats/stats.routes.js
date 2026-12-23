@@ -1,8 +1,10 @@
 import { Router } from 'express'
+import { COMMISSION_RATE } from '../../config.js'
 import { ordersCollection, paymentsCollection, productsCollection, reviewsCollection, usersCollection } from '../../db.js'
 import verifyToken from '../../middleware/verifyToken.js'
 import { verifyAdmin, verifySeller } from '../../middleware/verifyRole.js'
 import { asyncHandler, lastMonths, roundMoney } from '../../utils/helpers.js'
+import { LISTED } from '../products/listings.js'
 
 const router = Router()
 
@@ -17,9 +19,9 @@ const fillMonths = (months, rows, fields) => months.map(({ key }) => {
 // Public numbers for the home page (real counts only)
 router.get('/home', asyncHandler(async (req, res) => {
     const [products, creators, downloads] = await Promise.all([
-        productsCollection.countDocuments({ status: 'approved' }),
+        productsCollection.countDocuments(LISTED),
         usersCollection.countDocuments({ role: 'seller', isBlocked: { $ne: true } }),
-        productsCollection.aggregate([{ $match: { status: 'approved' } }, { $group: { _id: null, sales: { $sum: '$totalSales' } } }]).toArray(),
+        productsCollection.aggregate([{ $match: LISTED }, { $group: { _id: null, sales: { $sum: '$totalSales' } } }]).toArray(),
     ])
     res.send({ products, creators, sales: downloads[0]?.sales || 0 })
 }))
@@ -147,7 +149,7 @@ router.get('/admin', verifyToken, verifyAdmin, asyncHandler(async (req, res) => 
         totalOrders,
         paidOrders: revenueTotals.count,
         grossRevenue: roundMoney(revenueTotals.revenue),
-        platformCommission: roundMoney(revenueTotals.revenue * 0.1),
+        platformCommission: roundMoney(revenueTotals.revenue * COMMISSION_RATE),
         monthly: fillMonths(months, revenue.monthly, ['revenue', 'orders']),
         registrations: months.map(({ key }) => ({ month: key, users: registrations.find((entry) => entry._id === key)?.users || 0 })),
         categories: categories.map((entry) => ({ category: entry._id || 'Other', count: entry.count, sales: entry.sales })),

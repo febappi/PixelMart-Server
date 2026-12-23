@@ -59,7 +59,7 @@ router.get('/products/:productId/download', verifyToken, asyncHandler(async (req
     const productId = toObjectId(req.params.productId)
     if (!productId) return res.status(400).send({ message: 'Invalid product id' })
 
-    const product = await productsCollection.findOne({ _id: productId }, { projection: { fileKey: 1, sellerId: 1, name: 1 } })
+    const product = await productsCollection.findOne({ _id: productId }, { projection: { fileKey: 1, releasedFileKey: 1, sellerId: 1 } })
     if (!product) return res.status(404).send({ message: 'Product not found' })
 
     const isOwner = product.sellerId?.equals(req.user.id)
@@ -73,7 +73,8 @@ router.get('/products/:productId/download', verifyToken, asyncHandler(async (req
         if (!order) return res.status(403).send({ message: 'Purchase this product to download it.' })
     }
 
-    const fileId = toObjectId(product.fileKey)
+    // Buyers get the last approved file; the seller and admins get the newest one, which may still be in review
+    const fileId = toObjectId(order ? product.releasedFileKey || product.fileKey : product.fileKey)
     const file = fileId ? await productFilesCollection.findOne({ _id: fileId }) : null
     if (!file) return res.status(404).send({ message: 'The product file is missing. Please contact support.' })
 

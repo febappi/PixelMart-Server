@@ -4,11 +4,12 @@ import { productsCollection, sessionsCollection, usersCollection } from '../../d
 import verifyToken from '../../middleware/verifyToken.js'
 import { verifyAdmin } from '../../middleware/verifyRole.js'
 import { asyncHandler, buildSearch, cleanText, getPagination, isHttpUrl, pageResult, toObjectId } from '../../utils/helpers.js'
+import { LISTED, PRIVATE_FIELDS, syncSellerListings } from '../products/listings.js'
 
 const router = Router()
 
 const PROFILE_PROJECTION = { name: 1, email: 1, image: 1, role: 1, isBlocked: 1, phone: 1, bio: 1, storeName: 1, website: 1, createdAt: 1, sellerApplication: 1 }
-const PUBLIC_SELLER_PROJECTION = { name: 1, image: 1, bio: 1, storeName: 1, website: 1, createdAt: 1, role: 1 }
+const PUBLIC_SELLER_PROJECTION = { name: 1, image: 1, bio: 1, storeName: 1, website: 1, createdAt: 1, 'verification.status': 1 }
 
 router.get('/me', verifyToken, asyncHandler(async (req, res) => {
     const user = await usersCollection.findOne({ _id: req.user.id }, { projection: PROFILE_PROJECTION })
@@ -56,13 +57,7 @@ router.patch('/me', verifyToken, asyncHandler(async (req, res) => {
     await usersCollection.updateOne({ _id: req.user.id }, { $set: update })
 
     // Keep the seller name shown on product cards in step
-    if (req.user.role === 'seller' && (update.storeName || update.name || update.image !== undefined)) {
-        const user = await usersCollection.findOne({ _id: req.user.id }, { projection: { name: 1, storeName: 1, image: 1 } })
-        await productsCollection.updateMany(
-            { sellerId: req.user.id },
-            { $set: { sellerName: user.storeName || user.name, sellerImage: user.image || null } },
-        )
-    }
+    if (req.user.role === 'seller') await syncSellerListings(req.user.id)
     res.send({ message: 'Profile updated.' })
 }))
 
@@ -72,15 +67,15 @@ router.get('/me/wishlist', verifyToken, asyncHandler(async (req, res) => {
     const ids = user?.wishlist || []
     if (!ids.length) return res.send([])
     const products = await productsCollection.find(
-        { _id: { $in: ids }, status: 'approved' },
-        { projection: { fileKey: 0, fileName: 0, rejectionReason: 0 } },
+        { _id: { $in: ids }, ...LISTED },
+        { projection: PRIVATE_FIELDS },
     ).toArray()
     res.send(ids.map((id) => products.find((product) => product._id.equals(id))).filter(Boolean).reverse())
 }))
 
 router.post('/me/wishlist/:productId', verifyToken, asyncHandler(async (req, res) => {
     const productId = toObjectId(req.params.productId)
-    const product = productId && await productsCollection.findOne({ _id: productId, status: 'approved' }, { projection: { _id: 1 } })
+    const product = productId && await productsCollection.findOne({ _id: productId, ...LISTED }, { projection: { _id: 1 } })
     if (!product) return res.status(404).send({ message: 'Product not found' })
     const result = await usersCollection.updateOne({ _id: req.user.id }, { $addToSet: { wishlist: productId } })
     res.send({ message: result.modifiedCount ? 'Saved to your wishlist.' : 'Already in your wishlist.' })
@@ -96,14 +91,13 @@ router.delete('/me/wishlist/:productId', verifyToken, asyncHandler(async (req, r
 // Featured creators: sellers ranked by approved products, counted with an aggregation
 router.get('/creators', asyncHandler(async (req, res) => {
     const creators = await productsCollection.aggregate([
-        { $match: { status: 'approved' } },
+        { $match: LISTED },
         { $group: { _id: '$sellerId', productCount: { $sum: 1 }, totalSales: { $sum: '$totalSales' }, avgRating: { $avg: { $cond: [{ $gt: ['$reviewCount', 0] }, '$avgRating', null] } } } },
         { $sort: { productCount: -1, totalSales: -1 } },
         { $limit: 4 },
         { $lookup: { from: 'users', localField: '_id', foreignField: '_id', as: 'seller' } },
         { $unwind: '$seller' },
-        { $match: { 'seller.isBlocked': { $ne: true } } },
-        { $project: { _id: 1, productCount: 1, totalSales: 1, avgRating: { $round: [{ $ifNull: ['$avgRating', 0] }, 1] }, name: { $ifNull: ['$seller.storeName', '$seller.name'] }, image: '$seller.image', bio: '$seller.bio' } },
+        { $project: { _id: 1, productCount: 1, totalSales: 1, avgRating: { $round: [{ $ifNull: ['$avgRating', 0] }, 1] }, name: { $ifNull: ['$seller.storeName', '$seller.name'] }, image: '$seller.image', bio: '$seller.bio', isVerified: { $eq: ['$seller.verification.status', 'approved'] } } },
     ]).toArray()
     res.send(creators)
 }))
@@ -111,15 +105,16 @@ router.get('/creators', asyncHandler(async (req, res) => {
 // Public seller profile with approved products
 router.get('/sellers/:id', asyncHandler(async (req, res) => {
     const id = toObjectId(req.params.id)
-    const seller = id && await usersCollection.findOne({ _id: id, role: 'seller' }, { projection: PUBLIC_SELLER_PROJECTION })
+    const seller = id && await usersCollection.findOne({ _id: id, role: 'seller', isBlocked: { $ne: true } }, { projection: PUBLIC_SELLER_PROJECTION })
     if (!seller) return res.status(404).send({ message: 'Seller not found' })
     const products = await productsCollection.find(
-        { sellerId: id, status: 'approved' },
-        { projection: { fileKey: 0, fileName: 0, rejectionReason: 0 } },
+        { sellerId: id, ...LISTED },
+        { projection: PRIVATE_FIELDS },
     ).sort({ createdAt: -1 }).toArray()
     const rated = products.filter((product) => product.reviewCount > 0)
+    const { verification, ...publicSeller } = seller
     res.send({
-        seller,
+        seller: { ...publicSeller, isVerified: verification?.status === 'approved' },
         products,
         stats: {
             productCount: products.length,
@@ -178,9 +173,7 @@ router.patch('/:id/role', verifyToken, verifyAdmin, asyncHandler(async (req, res
     const update = { role, updatedAt: new Date() }
     if (role === 'seller' && !user.storeName) update.storeName = user.sellerApplication?.storeName || user.name
     await usersCollection.updateOne({ _id: id }, { $set: update })
-    if (role === 'seller') {
-        await productsCollection.updateMany({ sellerId: id }, { $set: { sellerName: update.storeName || user.storeName || user.name } })
-    }
+    await syncSellerListings(id)
     res.send({ message: `${user.name} is now a ${role}.` })
 }))
 
@@ -195,6 +188,7 @@ router.patch('/:id/block', verifyToken, verifyAdmin, asyncHandler(async (req, re
     if (isBlocked && await isLastActiveAdmin(user)) return res.status(409).send({ message: 'The only active admin cannot be blocked.' })
 
     await usersCollection.updateOne({ _id: id }, { $set: { isBlocked, updatedAt: new Date() } })
+    await syncSellerListings(id)
     // Blocking signs the user out everywhere; the API also refuses their tokens from now on
     if (isBlocked) await sessionsCollection.deleteMany({ userId: { $in: [id, String(id)] } })
     res.send({ message: isBlocked ? `${user.name} is blocked.` : `${user.name} is unblocked.` })

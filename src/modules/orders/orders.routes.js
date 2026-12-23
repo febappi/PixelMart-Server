@@ -1,6 +1,6 @@
 import { Router } from 'express'
 import { ObjectId } from 'mongodb'
-import { CLIENT_URL } from '../../config.js'
+import { CHECKOUT_MINUTES, CLIENT_URL } from '../../config.js'
 import { ordersCollection, paymentsCollection, productsCollection, usersCollection } from '../../db.js'
 import verifyToken from '../../middleware/verifyToken.js'
 import { verifyAdmin, verifyCustomer, verifySeller } from '../../middleware/verifyRole.js'
@@ -8,6 +8,9 @@ import {
     asyncHandler, cleanText, commissionOf, escapeRegex, getPagination, lastMonths, netOf, pageResult, roundMoney, toObjectId,
 } from '../../utils/helpers.js'
 import { requireStripe, stripe } from '../../utils/stripe.js'
+import { applyCoupon } from '../coupons/coupons.service.js'
+import { syncWithStripe } from '../payments/fulfillment.js'
+import { LISTED } from '../products/listings.js'
 
 const router = Router()
 const ORDER_STATUSES = ['pending', 'completed', 'cancelled']
@@ -21,19 +24,24 @@ const buildCart = async (productIds, user) => {
     if (!ids.length) return { error: 'Your cart is empty.' }
     if (ids.length > 20) return { error: 'You can check out up to 20 products at a time.' }
 
-    const products = await productsCollection.find({ _id: { $in: ids }, status: 'approved' }).toArray()
-    if (products.length !== ids.length) return { error: 'Some products in your cart are no longer available. Please refresh your cart.', status: 409 }
-
-    const own = products.find((product) => product.sellerId.equals(user.id))
-    if (own) return { error: `"${own.name}" is your own product.`, status: 409 }
-
-    const owned = await ordersCollection.findOne(
+    const products = await productsCollection.find({ _id: { $in: ids }, ...LISTED }).toArray()
+    const paidOrders = await ordersCollection.find(
         { buyerId: user.id, paymentStatus: 'paid', 'items.productId': { $in: ids } },
-        { projection: { items: 1 } },
-    )
-    if (owned) {
-        const item = owned.items.find((entry) => ids.some((id) => id.equals(entry.productId)))
-        return { error: `You already own "${item.name}". Find it in My Purchases.`, status: 409 }
+        { projection: { 'items.productId': 1, 'items.name': 1 } },
+    ).toArray()
+    const owned = paidOrders.flatMap((order) => order.items).filter((item) => ids.some((id) => id.equals(item.productId)))
+    const own = products.filter((product) => product.sellerId.equals(user.id))
+    const gone = ids.filter((id) => !products.some((product) => product._id.equals(id)) && !owned.some((item) => item.productId.equals(id)))
+
+    // Everything that blocks this cart, so the checkout page can offer to remove it and continue
+    const blocked = [...owned.map((item) => item.productId), ...own.map((product) => product._id), ...gone]
+    if (blocked.length) {
+        const reasons = [
+            owned.length && `You already own ${owned.map((item) => `"${item.name}"`).join(', ')}. Find it in My purchases.`,
+            own.length && `${own.map((product) => `"${product.name}"`).join(', ')} is your own product.`,
+            gone.length && `${gone.length === 1 ? 'One product is' : `${gone.length} products are`} no longer on sale.`,
+        ]
+        return { error: reasons.filter(Boolean).join(' '), status: 409, blocked }
     }
 
     const items = ids.map((id) => {
@@ -48,7 +56,8 @@ const buildCart = async (productIds, user) => {
             sellerId: product.sellerId,
             sellerName: product.sellerName,
             regularPrice: product.price,
-            price,
+            listPrice: price, // before a coupon
+            price, // what the buyer pays
             quantity: 1,
             commission: commissionOf(price),
             net: netOf(price),
@@ -61,17 +70,32 @@ const buildCart = async (productIds, user) => {
     return { items, subtotal, discount: roundMoney(subtotal - total), total }
 }
 
-// Order summary shown before payment (subtotal, discount, final amount)
+// Order summary shown before payment (subtotal, discount, coupon, final amount).
+// A coupon that does not apply comes back as a message next to the normal prices.
 router.post('/summary', verifyToken, verifyCustomer, asyncHandler(async (req, res) => {
     const cart = await buildCart(req.body?.productIds, req.user)
-    if (cart.error) return res.status(cart.status || 400).send({ message: cart.error })
-    res.send(cart)
+    if (cart.error) return res.status(cart.status || 400).send({ message: cart.error, blocked: cart.blocked })
+    if (!cleanText(req.body.couponCode)) return res.send(cart)
+    const result = await applyCoupon(cart, req.body.couponCode, req.user.id)
+    res.send(result.error ? { ...cart, couponError: result.error } : result.cart)
 }))
+
+// A buyer has one open checkout at a time, so two open tabs can never charge twice for the same product
+const closeOpenCheckouts = async (buyerId) => {
+    const open = await ordersCollection.find({ buyerId, paymentStatus: 'pending' }).sort({ createdAt: -1 }).limit(20).toArray()
+    await Promise.all(open.map((order) => syncWithStripe(order, 'next_checkout', { expireOpen: true })))
+}
 
 // Creates a pending order and a Stripe Checkout Session. The order turns paid only after Stripe confirms.
 router.post('/checkout', verifyToken, verifyCustomer, requireStripe, asyncHandler(async (req, res) => {
-    const cart = await buildCart(req.body?.productIds, req.user)
-    if (cart.error) return res.status(cart.status || 400).send({ message: cart.error })
+    await closeOpenCheckouts(req.user.id)
+    let cart = await buildCart(req.body?.productIds, req.user)
+    if (cart.error) return res.status(cart.status || 400).send({ message: cart.error, blocked: cart.blocked })
+    if (cleanText(req.body.couponCode)) {
+        const result = await applyCoupon(cart, req.body.couponCode, req.user.id)
+        if (result.error) return res.status(409).send({ message: result.error, code: 'coupon' })
+        cart = result.cart
+    }
 
     const now = new Date()
     const orderId = new ObjectId()
@@ -84,6 +108,7 @@ router.post('/checkout', verifyToken, verifyCustomer, requireStripe, asyncHandle
         items: cart.items,
         subtotal: cart.subtotal,
         discount: cart.discount,
+        ...(cart.coupon && { coupon: cart.coupon }),
         total: cart.total,
         currency: 'usd',
         paymentStatus: 'pending',
@@ -92,6 +117,16 @@ router.post('/checkout', verifyToken, verifyCustomer, requireStripe, asyncHandle
         updatedAt: now,
     }
 
+    // The order is saved before Stripe opens, so there is never a payment page without an order behind it
+    await ordersCollection.insertOne(order)
+    if (cart.coupon) {
+        // Checked again now that this order holds a place, so two buyers cannot both take the last use
+        const again = await applyCoupon(await buildCart(req.body.productIds, req.user), cart.coupon.code, req.user.id)
+        if (again.error) {
+            await ordersCollection.deleteOne({ _id: orderId })
+            return res.status(409).send({ message: again.error, code: 'coupon' })
+        }
+    }
     const session = await stripe.checkout.sessions.create({
         mode: 'payment',
         customer_email: req.user.email,
@@ -107,10 +142,13 @@ router.post('/checkout', verifyToken, verifyCustomer, requireStripe, asyncHandle
         })),
         success_url: `${CLIENT_URL}/payment/success?session_id={CHECKOUT_SESSION_ID}`,
         cancel_url: `${CLIENT_URL}/payment/cancelled?order=${orderId}`,
-        expires_at: Math.floor(Date.now() / 1000) + 60 * 60,
+        expires_at: Math.floor(Date.now() / 1000) + CHECKOUT_MINUTES * 60,
+    }).catch(async (error) => {
+        await ordersCollection.deleteOne({ _id: orderId })
+        throw error
     })
 
-    await ordersCollection.insertOne({ ...order, stripeSessionId: session.id })
+    await ordersCollection.updateOne({ _id: orderId }, { $set: { stripeSessionId: session.id } })
     res.status(201).send({ url: session.url, orderId })
 }))
 
@@ -120,27 +158,35 @@ router.post('/:id/cancel', verifyToken, asyncHandler(async (req, res) => {
     const order = id && await ordersCollection.findOne({ _id: id })
     if (!order) return res.status(404).send({ message: 'Order not found' })
     if (!order.buyerId.equals(req.user.id)) return res.status(403).send({ message: 'This order belongs to another account.' })
-    if (order.paymentStatus !== 'pending') return res.send({ message: 'Order already closed.', order })
+    if (order.paymentStatus !== 'pending') return res.send({ message: order.paymentStatus === 'paid' ? 'This order is already paid.' : 'Order already closed.', order })
 
-    if (stripe && order.stripeSessionId) {
-        try {
-            const session = await stripe.checkout.sessions.retrieve(order.stripeSessionId)
-            if (session.status === 'open') await stripe.checkout.sessions.expire(order.stripeSessionId)
-        } catch (error) {
-            console.error('Could not expire the Stripe session:', error.message)
-        }
+    const closed = await syncWithStripe(order, 'cancel_page', { expireOpen: true })
+    res.send({ message: closed.paymentStatus === 'paid' ? 'This order was already paid.' : 'Payment cancelled. Nothing was charged.', order: closed })
+}))
+
+// Admins cannot mark an order paid. They can only ask Stripe again, and Stripe's answer decides.
+router.post('/:id/recheck', verifyToken, verifyAdmin, requireStripe, asyncHandler(async (req, res) => {
+    const id = toObjectId(req.params.id)
+    const order = id && await ordersCollection.findOne({ _id: id })
+    if (!order) return res.status(404).send({ message: 'Order not found' })
+    const checked = await syncWithStripe(order, 'admin_recheck')
+    const messages = {
+        paid: order.paymentStatus === 'paid' ? 'Stripe had already confirmed this order.' : 'Stripe confirms the payment. The order is now paid.',
+        pending: 'Stripe says the buyer has not paid yet.',
     }
-    await ordersCollection.updateOne(
-        { _id: id, paymentStatus: 'pending' },
-        { $set: { paymentStatus: 'cancelled', orderStatus: 'cancelled', updatedAt: new Date() } },
-    )
-    res.send({ message: 'Payment cancelled. Nothing was charged.', order: { ...order, paymentStatus: 'cancelled', orderStatus: 'cancelled' } })
+    res.send({ message: messages[checked.paymentStatus] || 'Stripe has no payment for this order.', paymentStatus: checked.paymentStatus })
 }))
 
 // The signed-in user's orders
 router.get('/mine', verifyToken, asyncHandler(async (req, res) => {
     const pagination = getPagination(req.query, 10)
     const filter = { buyerId: req.user.id }
+
+    // Heal orders whose buyer paid and closed the tab. If Stripe is slow, the list still opens.
+    const unsettled = await ordersCollection.find({ ...filter, paymentStatus: 'pending', stripeSessionId: { $exists: true } })
+        .sort({ createdAt: -1 }).limit(3).toArray()
+    await Promise.allSettled(unsettled.map((order) => syncWithStripe(order, 'my_purchases')))
+
     if (PAYMENT_STATUSES.includes(req.query.paymentStatus)) filter.paymentStatus = req.query.paymentStatus
 
     const [orders, total] = await Promise.all([
@@ -270,7 +316,7 @@ router.get('/:id', verifyToken, asyncHandler(async (req, res) => {
         return res.status(403).send({ message: 'You can only view your own orders.' })
     }
     const [payment, buyer] = await Promise.all([
-        paymentsCollection.findOne({ orderId: id }),
+        paymentsCollection.findOne({ orderId: id }, { sort: { validatedAt: -1 } }),
         req.user.role === 'admin' ? usersCollection.findOne({ _id: order.buyerId }, { projection: { name: 1, email: 1, image: 1 } }) : null,
     ])
     res.send({ ...order, payment, buyer })

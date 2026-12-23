@@ -21,10 +21,11 @@ router.get('/verify', verifyToken, requireStripe, asyncHandler(async (req, res) 
     const session = await stripe.checkout.sessions.retrieve(sessionId)
     if (session.payment_status === 'paid') {
         const paidOrder = await fulfillOrder(session, 'success_page')
-        return res.send({ status: 'paid', order: paidOrder || order })
+        // No order back means the amounts differ: nothing unlocks and support has to look at it
+        return res.send(paidOrder ? { status: 'paid', order: paidOrder } : { status: 'pending', order })
     }
     if (session.status === 'expired') {
-        await closeUnpaidOrder(session, 'failed')
+        await closeUnpaidOrder(session, 'failed', 'success_page')
         return res.send({ status: 'failed', order: { ...order, paymentStatus: 'failed' } })
     }
     res.send({ status: 'pending', order })
@@ -34,7 +35,7 @@ router.get('/verify', verifyToken, requireStripe, asyncHandler(async (req, res) 
 router.get('/admin', verifyToken, verifyAdmin, asyncHandler(async (req, res) => {
     const pagination = getPagination(req.query, 10)
     const filter = {}
-    if (['succeeded', 'failed', 'refunded'].includes(req.query.status)) filter.status = req.query.status
+    if (['succeeded', 'failed'].includes(req.query.status)) filter.status = req.query.status
     const q = cleanText(req.query.q)
     if (q) filter.transactionId = { $regex: escapeRegex(q), $options: 'i' }
 

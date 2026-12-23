@@ -23,7 +23,7 @@ router.post('/', express.raw({ type: 'application/json' }), async (req, res) => 
         if (event.type === 'checkout.session.completed' || event.type === 'checkout.session.async_payment_succeeded') {
             await fulfillOrder(session, 'webhook', event.id)
         } else if (event.type === 'checkout.session.async_payment_failed') {
-            await closeUnpaidOrder(session, 'failed')
+            await closeUnpaidOrder(session, 'failed', 'webhook', event.id)
         } else if (event.type === 'checkout.session.expired') {
             await closeUnpaidOrder(session, 'cancelled')
         }

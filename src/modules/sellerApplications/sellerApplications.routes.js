@@ -1,8 +1,9 @@
 import { Router } from 'express'
-import { productsCollection, usersCollection } from '../../db.js'
+import { usersCollection } from '../../db.js'
 import verifyToken from '../../middleware/verifyToken.js'
 import { verifyAdmin, verifyBuyer } from '../../middleware/verifyRole.js'
 import { asyncHandler, buildSearch, cleanText, getPagination, isHttpUrl, pageResult, toObjectId } from '../../utils/helpers.js'
+import { syncSellerListings } from '../products/listings.js'
 
 const router = Router()
 
@@ -90,7 +91,7 @@ router.patch('/:userId', verifyToken, verifyAdmin, asyncHandler(async (req, res)
     if (user.role !== 'admin') update.role = 'seller'
     if (!user.phone) update.phone = user.sellerApplication.phone
     await usersCollection.updateOne({ _id: userId }, { $set: update })
-    await productsCollection.updateMany({ sellerId: userId }, { $set: { sellerName: user.sellerApplication.storeName } })
+    await syncSellerListings(userId)
     res.send({ message: `${user.name} is now a seller.` })
 }))
 

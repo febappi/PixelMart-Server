@@ -4,6 +4,9 @@ export const DB_NAME = process.env.DB_NAME || 'pixelmart'
 // Platform rules from the brief: 10% commission, 90% to the seller
 export const COMMISSION_RATE = 0.1
 
+// How long a Stripe checkout page stays open
+export const CHECKOUT_MINUTES = 60
+
 export const ROLES = ['buyer', 'seller', 'admin']
 export const PRODUCT_STATUSES = ['pending', 'approved', 'rejected', 'archived']
 

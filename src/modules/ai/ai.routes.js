@@ -3,6 +3,7 @@ import { Router } from 'express'
 import { rateLimit } from 'express-rate-limit'
 import { productsCollection } from '../../db.js'
 import { asyncHandler, cleanText, escapeRegex, toObjectId } from '../../utils/helpers.js'
+import { LISTED, PRIVATE_FIELDS } from '../products/listings.js'
 
 const router = Router()
 
@@ -14,7 +15,7 @@ const MODEL = process.env.AI_MODEL || 'gemini-helium'
 const BACKUP_MODEL = 'gemini-3.5-flash-lite'
 
 const STOP_WORDS = new Set(['the', 'and', 'for', 'with', 'that', 'this', 'from', 'want', 'need', 'some', 'something', 'under', 'over', 'about', 'like', 'looking', 'find', 'best', 'good', 'a', 'an', 'to', 'of', 'in', 'on', 'my', 'me', 'i'])
-const PROJECTION = { fileKey: 0, fileName: 0, rejectionReason: 0, description: 0 }
+const PROJECTION = { ...PRIVATE_FIELDS, description: 0 }
 
 const limiter = rateLimit({
     windowMs: 60 * 1000,
@@ -38,14 +39,14 @@ const findCandidates = async (query) => {
     const fields = ['name', 'shortDescription', 'tags', 'categoryName', 'fileType', 'sellerName']
     const matched = words.length
         ? await productsCollection.find(
-            { status: 'approved', $or: words.flatMap((word) => fields.map((field) => ({ [field]: { $regex: escapeRegex(word), $options: 'i' } }))) },
+            { ...LISTED, $or: words.flatMap((word) => fields.map((field) => ({ [field]: { $regex: escapeRegex(word), $options: 'i' } }))) },
             { projection: PROJECTION },
         ).sort({ avgRating: -1, totalSales: -1 }).limit(30).toArray()
         : []
 
     // Top up with popular products so the model always has a choice
     const popular = await productsCollection.find(
-        { status: 'approved', _id: { $nin: matched.map((product) => product._id) } },
+        { ...LISTED, _id: { $nin: matched.map((product) => product._id) } },
         { projection: PROJECTION },
     ).sort({ totalSales: -1, avgRating: -1 }).limit(40 - matched.length).toArray()
 
@@ -193,6 +194,8 @@ const CHAT_PROMPT = [
     'Downloads: files are private and stay in My purchases in the buyer dashboard, to download again at any time.',
     'Licence: personal licence to use the product as its description allows; the files may not be resold or shared.',
     'Refunds: sales are final unless the file is broken or does not match its description; contact us within 14 days.',
+    'Coupons: a coupon code can be entered at checkout, one per order and once per buyer. You do not know any codes.',
+    'Verified sellers: a badge shows that an admin checked who the seller is.',
     'Reviews: only buyers with a paid order can review a product, once per product.',
     'Selling: every account starts as a buyer; apply on the Become a seller page and an admin approves it. Each product is checked before it is listed. Files can be up to 4 MB. PixelMart keeps 10% of each sale and the seller keeps 90%.',
     'You cannot see accounts, orders or payments. For those, point to My purchases or the contact page.',
@@ -265,10 +268,10 @@ router.post('/chat', chatLimiter, asyncHandler(async (req, res) => {
 // "Similar products" on the details page: same category or shared tags, no AI needed
 router.get('/similar/:productId', asyncHandler(async (req, res) => {
     const id = toObjectId(req.params.productId)
-    const product = id && await productsCollection.findOne({ _id: id, status: 'approved' }, { projection: { category: 1, tags: 1 } })
+    const product = id && await productsCollection.findOne({ _id: id, ...LISTED }, { projection: { category: 1, tags: 1 } })
     if (!product) return res.send([])
     const similar = await productsCollection.find(
-        { _id: { $ne: id }, status: 'approved', $or: [{ category: product.category }, { tags: { $in: product.tags } }] },
+        { _id: { $ne: id }, ...LISTED, $or: [{ category: product.category }, { tags: { $in: product.tags } }] },
         { projection: PROJECTION },
     ).sort({ totalSales: -1, avgRating: -1 }).limit(4).toArray()
     res.send(similar)
