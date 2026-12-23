@@ -2,9 +2,9 @@
 
 The Express API for PixelMart, a multi-vendor marketplace for digital products. It handles products, private file storage, orders, Stripe payments, reviews, seller applications, dashboards and AI recommendations. Sign-in itself happens in the Next.js client with Better Auth; this server verifies the tokens Better Auth issues.
 
-- **Live API:** _add after deploying_
-- **Live site:** _add after deploying_
-- **Client repository:** _add link_ · **Server repository:** _add link_
+- **Live API:** https://pixelmart-bd-server.vercel.app
+- **Live site:** https://pixelmart-bd.vercel.app
+- **Client repository:** https://github.com/febappi/PixelMart · **Server repository:** https://github.com/febappi/PixelMart-Server
 
 ## Contents
 
