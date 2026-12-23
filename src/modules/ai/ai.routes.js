@@ -10,7 +10,8 @@ const router = Router()
 const client = process.env.GEMINI_API_KEY
     ? new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY })
     : null
-const MODEL = process.env.AI_MODEL || 'gemini-3.5-flash-lite'
+const MODEL = process.env.AI_MODEL || 'gemini-helium'
+const BACKUP_MODEL = 'gemini-3.5-flash-lite'
 
 const STOP_WORDS = new Set(['the', 'and', 'for', 'with', 'that', 'this', 'from', 'want', 'need', 'some', 'something', 'under', 'over', 'about', 'like', 'looking', 'find', 'best', 'good', 'a', 'an', 'to', 'of', 'in', 'on', 'my', 'me', 'i'])
 const PROJECTION = { fileKey: 0, fileName: 0, rejectionReason: 0, description: 0 }
@@ -82,6 +83,27 @@ const parseAnswer = (text) => {
     }
 }
 
+// When the main model is overloaded, rate limited or too slow, a lighter one answers instead.
+// Other errors, such as a rejected key, would fail there too.
+const askModel = async (input) => {
+    const send = (model, timeout) => client.interactions.create({
+        model,
+        system_instruction: SYSTEM_PROMPT,
+        input,
+        response_format: { type: 'text', mime_type: 'application/json', schema: OUTPUT_SCHEMA },
+        generation_config: { thinking_level: 'low' }, // quick answers; the buyer is waiting
+        store: false,
+    }, { timeout_ms: timeout, retries: { strategy: 'none' } })
+
+    try {
+        return await send(MODEL, 8000)
+    } catch (error) {
+        if (error.status && error.status < 500 && error.status !== 429) throw error
+        console.warn(`${MODEL} did not answer (${error.status || error.name}), trying ${BACKUP_MODEL}`)
+        return send(BACKUP_MODEL, 10000)
+    }
+}
+
 const SYSTEM_PROMPT = [
     'You help buyers on PixelMart, a marketplace for digital products (templates, UI kits, code, graphics, e-books, presentations).',
     'Recommend up to 6 products from the catalogue the user message lists, best fit first.',
@@ -113,13 +135,7 @@ router.post('/recommend', limiter, asyncHandler(async (req, res) => {
     })).join('\n')
 
     try {
-        const interaction = await client.interactions.create({
-            model: MODEL,
-            system_instruction: SYSTEM_PROMPT,
-            input: `Catalogue, one product per line:\n${catalogue}\n\nBuyer request: ${query}`,
-            response_format: { type: 'text', mime_type: 'application/json', schema: OUTPUT_SCHEMA },
-            store: false,
-        }, { timeout_ms: 20000, retries: { strategy: 'none' } })
+        const interaction = await askModel(`Catalogue, one product per line:\n${catalogue}\n\nBuyer request: ${query}`)
         const answer = parseAnswer(interaction.output_text)
         if (!answer) return res.send(keywordFallback(matched, 'The AI could not answer this request, so these are keyword matches.'))
 

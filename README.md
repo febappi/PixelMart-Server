@@ -177,7 +177,7 @@ stripe listen --forward-to localhost:5000/payments/webhook
 | `STRIPE_SECRET_KEY` | Stripe secret key (test mode: `sk_test_...`) |
 | `STRIPE_WEBHOOK_SECRET` | Signing secret of the webhook endpoint |
 | `GEMINI_API_KEY` | From [Google AI Studio](https://aistudio.google.com/apikey). Without it, recommendations use keyword matching |
-| `AI_MODEL` | Defaults to `gemini-3.5-flash-lite` |
+| `AI_MODEL` | Defaults to `gemini-helium`. If it is overloaded or slow, `gemini-3.5-flash-lite` answers instead |
 
 ## Deploying to Vercel
 
