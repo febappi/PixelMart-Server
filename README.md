@@ -28,6 +28,7 @@ The Express API for PixelMart, a multi-vendor marketplace for digital products. 
 - **Seller applications.** Buyers apply; admins approve (the user becomes a seller) or reject with a reason.
 - **Dashboards.** Aggregation pipelines build the buyer, seller and admin statistics: monthly revenue and earnings, best sellers, registrations and products by category.
 - **AI recommendations.** `POST /ai/recommend` picks candidates from MongoDB, asks Google Gemini to rank them and explain why, and checks every id it returns. Without an API key it falls back to keyword matches. It is rate limited.
+- **AI assistant.** `POST /ai/chat` answers the chat bubble. The model gets the recent messages, matching products and the site's own rules, may only return products and pages from those lists, and falls back to set answers and keyword matches.
 - **Safety.** The last active admin cannot be demoted or blocked. Blocking a user deletes their sessions, and their tokens are refused from then on.
 
 ## How Better Auth is verified
@@ -51,7 +52,7 @@ The Express API for PixelMart, a multi-vendor marketplace for digital products. 
 | `verifyCustomer` | Buyers and sellers, for buying |
 | `requireStripe` | Returns `503` with a clear message when Stripe is not configured |
 | `ensureConnected` | Waits for the database connection on serverless cold starts |
-| Rate limiter | Limits the AI endpoint |
+| Rate limiter | Limits the AI endpoints |
 
 Ownership is checked inside handlers: sellers can only edit, archive or delete their own products, buyers can only see their own orders and edit their own reviews, and a seller cannot buy or review their own product.
 
@@ -71,6 +72,7 @@ Ownership is checked inside handlers: sellers can only edit, archive or delete t
 | GET | `/users/creators` · `/users/sellers/:id` | Creators index and public seller page |
 | GET | `/stats/home` | Home page figures |
 | POST | `/ai/recommend` | AI product recommendations |
+| POST | `/ai/chat` | AI assistant: `{ messages: [{ role, content }] }` returns a reply, up to 3 products and a page to visit |
 | GET | `/ai/similar/:productId` | Similar products |
 
 **Signed in**
@@ -147,8 +149,8 @@ Indexes are created on start-up (`createIndexes` in `src/db.js`): product status
 | `jose` | Verifying Better Auth JWTs |
 | `stripe` | Checkout sessions and webhook signatures |
 | `multer` | Receiving product file uploads |
-| `@google/genai` | AI recommendations |
-| `express-rate-limit` | Rate limiting the AI endpoint |
+| `@google/genai` | AI recommendations and assistant |
+| `express-rate-limit` | Rate limiting the AI endpoints |
 | `cors`, `dotenv` | CORS and environment variables |
 | `nodemon` (dev) | Restarts on changes |
 
