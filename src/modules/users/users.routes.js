@@ -93,8 +93,9 @@ router.get('/creators', asyncHandler(async (req, res) => {
     const creators = await productsCollection.aggregate([
         { $match: LISTED },
         { $group: { _id: '$sellerId', productCount: { $sum: 1 }, totalSales: { $sum: '$totalSales' }, avgRating: { $avg: { $cond: [{ $gt: ['$reviewCount', 0] }, '$avgRating', null] } } } },
-        { $sort: { productCount: -1, totalSales: -1 } },
-        { $limit: 4 },
+        // The id settles ties, so the order stays the same on every visit
+        { $sort: { productCount: -1, totalSales: -1, _id: -1 } },
+        { $limit: 6 },
         { $lookup: { from: 'users', localField: '_id', foreignField: '_id', as: 'seller' } },
         { $unwind: '$seller' },
         { $project: { _id: 1, productCount: 1, totalSales: 1, avgRating: { $round: [{ $ifNull: ['$avgRating', 0] }, 1] }, name: { $ifNull: ['$seller.storeName', '$seller.name'] }, image: '$seller.image', bio: '$seller.bio', isVerified: { $eq: ['$seller.verification.status', 'approved'] } } },
