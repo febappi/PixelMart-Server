@@ -7,7 +7,7 @@ import { verifyAdmin, verifyCustomer, verifySeller } from '../../middleware/veri
 import {
     asyncHandler, cleanText, commissionOf, escapeRegex, getPagination, lastMonths, netOf, pageResult, roundMoney, toObjectId,
 } from '../../utils/helpers.js'
-import { requireStripe, stripe } from '../../utils/stripe.js'
+import { CHECKOUT_BRANDING, requireStripe, stripe } from '../../utils/stripe.js'
 import { applyCoupon } from '../coupons/coupons.service.js'
 import { syncWithStripe } from '../payments/fulfillment.js'
 import { LISTED } from '../products/listings.js'
@@ -129,6 +129,7 @@ router.post('/checkout', verifyToken, verifyCustomer, requireStripe, asyncHandle
     }
     const session = await stripe.checkout.sessions.create({
         mode: 'payment',
+        branding_settings: CHECKOUT_BRANDING,
         customer_email: req.user.email,
         client_reference_id: String(orderId),
         metadata: { orderId: String(orderId), buyerId: String(req.user.id) },
