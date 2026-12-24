@@ -5,7 +5,12 @@ if (!process.env.MONGODB_URI) {
     throw new Error('MONGODB_URI is missing in the environment variables')
 }
 
-const client = new MongoClient(process.env.MONGODB_URI)
+// Every serverless copy keeps its own pool, and the free Atlas plan allows 500 connections in total
+const client = new MongoClient(process.env.MONGODB_URI, {
+    maxPoolSize: 5,
+    maxIdleTimeMS: 10000,
+    serverSelectionTimeoutMS: 8000,
+})
 const db = client.db(DB_NAME)
 
 // users, session and jwks are managed by Better Auth in the Next.js app; the server reads and updates users

@@ -67,10 +67,9 @@ try {
     throw error
 }
 
-// Do not make a cold start wait for index checks
-createIndexes().catch((error) => console.error('Index setup failed:', error.message))
-
+// Indexes are set up when the server runs locally, not on every serverless cold start
 if (!process.env.VERCEL) {
+    createIndexes().catch((error) => console.error('Index setup failed:', error.message))
     app.listen(PORT, () => console.log(`PixelMart server running on port ${PORT}`))
 }
 
