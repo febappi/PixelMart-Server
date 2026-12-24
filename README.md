@@ -39,7 +39,7 @@ PixelMart lets independent creators sell digital files and lets buyers download 
 | **Role-based access** | Reusable middleware checks the token and the role, and handlers check ownership. |
 | **Dashboard statistics** | Aggregation pipelines calculate revenue, earnings, ratings, best sellers, registrations and categories. |
 | **10% commission, 90% earnings** | Saved on every order item when it is sold, after any discount. |
-| **AI recommendations and chat** | Google Gemini ranks real products from the database and explains why. Every id it returns is checked, requests are rate limited, and keyword matches take over if the AI is unavailable. |
+| **AI recommendations and chat** | Google Gemini ranks real products from the database and explains why. The chat answers from public site facts (`src/modules/ai/siteInfo.js`) and live catalogue data. Every id it returns is checked, requests are rate limited, and keyword matches take over if the AI is unavailable. |
 | **Coupons** | Expiry date, minimum order, usage limit and one use per buyer, checked again at checkout. |
 | **Verified reviews** | Only paid buyers, once per product. Ratings are recalculated on every change, and an admin needs a reason to remove one. |
 | **Seller verification and notifications** | Admins approve verified badges, and buyers hear about updates to products they own. |
