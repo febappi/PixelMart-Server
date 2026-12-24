@@ -1,50 +1,85 @@
-# PixelMart (server)
+<div align="center">
 
-The Express API for PixelMart, a multi-vendor marketplace for digital products. It handles products, private file storage, orders, Stripe payments, reviews, seller applications, dashboards and AI recommendations. Sign-in itself happens in the Next.js client with Better Auth; this server verifies the tokens Better Auth issues.
+<img src="https://pixelmart-bd.vercel.app/logo.svg" alt="PixelMart logo" width="84" height="84">
 
-- **Live API:** https://pixelmart-bd-server.vercel.app
-- **Live site:** https://pixelmart-bd.vercel.app
-- **Client repository:** https://github.com/febappi/PixelMart · **Server repository:** https://github.com/febappi/PixelMart-Server
+# PixelMart Server
 
-## Contents
+**The Express API behind PixelMart, a multi-vendor marketplace for digital products.**
 
-- [Features](#features)
-- [How Better Auth is verified](#how-better-auth-is-verified)
-- [Middleware](#middleware)
-- [API endpoints](#api-endpoints)
-- [Database design](#database-design)
-- [npm packages](#npm-packages)
-- [Run it locally](#run-it-locally)
-- [Environment variables](#environment-variables)
-- [Deploying to Vercel](#deploying-to-vercel)
+It handles products, private files, orders, Stripe payments, reviews, dashboards and AI recommendations.
 
-## Features
+[![Live API](https://img.shields.io/badge/Live_API-running_on_Vercel-c0f550?style=for-the-badge&labelColor=0b0f14)](https://pixelmart-bd-server.vercel.app)
+[![Live site](https://img.shields.io/badge/Live_site-pixelmart--bd.vercel.app-c0f550?style=for-the-badge&labelColor=0b0f14)](https://pixelmart-bd.vercel.app)
+[![Client repository](https://img.shields.io/badge/Client-Next.js_app-c0f550?style=for-the-badge&labelColor=0b0f14)](https://github.com/febappi/PixelMart)
 
-- **Server-side search, filters, sorting and pagination.** `GET /products` takes `q`, `category`, `minPrice`, `maxPrice`, `rating`, `fileType`, `sort` and `page`, all read from the URL and applied in MongoDB.
-- **Private product files.** Sellers upload the product file to `POST /files`. It is checked for type and size (4 MB) and stored in MongoDB GridFS; only its id is saved on the product. `GET /files/products/:id/download` streams it only to the seller who owns it, an admin, or a buyer with a paid order.
-- **Stripe Checkout.** Prices come from the database, never from the browser. An order is marked paid only after Stripe confirms it, through the signed webhook or the success-page check. Both paths are safe to run twice, and the order, payment and sales counts change in one transaction. A buyer has one open checkout at a time, so two tabs cannot charge twice. If a buyer pays and closes the tab, opening My purchases asks Stripe and repairs the order.
-- **Coupons.** Percentage or fixed, with an expiry date, minimum order, usage limit and one use per buyer. The rules are checked again at checkout, usage is counted from orders, and the discount is shared across the items so the 10% and 90% follow what the buyer really paid.
-- **Reviewed files only.** When a seller replaces a file, past buyers keep the last approved one until an admin approves the new one. An approval is refused if the seller changed the product while the admin was looking at it.
-- **Seller verification.** Sellers send a link that proves who they are; admins approve it, decline it with a reason, or take the badge back.
-- **Notifications.** `GET /inbox` reads them from the orders, products and reviews they describe, so nothing extra is stored except when the user last looked.
-- **Commission.** Each order item stores the price, the 10% platform commission and the seller's 90%.
-- **Reviews.** Only buyers with a paid order can review, once per product. Product ratings are recalculated on every change, and admins can remove reviews with a reason.
-- **Seller applications.** Buyers apply; admins approve (the user becomes a seller) or reject with a reason.
-- **Dashboards.** Aggregation pipelines build the buyer, seller and admin statistics: monthly revenue and earnings, best sellers, registrations and products by category.
-- **AI recommendations.** `POST /ai/recommend` picks candidates from MongoDB, asks Google Gemini to rank them and explain why, and checks every id it returns. Without an API key it falls back to keyword matches. It is rate limited.
-- **AI assistant.** `POST /ai/chat` answers the chat bubble. The model gets the recent messages, matching products and the site's own rules, may only return products and pages from those lists, and falls back to set answers and keyword matches.
-- **Safety.** The last active admin cannot be demoted or blocked. Blocking a user deletes their sessions, and their tokens are refused from then on. A blocked or demoted seller's products leave the marketplace, while past buyers keep their downloads.
+![Node.js](https://img.shields.io/badge/Node.js_20+-0b0f14?logo=nodedotjs&logoColor=5FA04E)
+![Express](https://img.shields.io/badge/Express_5-0b0f14?logo=express&logoColor=white)
+![MongoDB](https://img.shields.io/badge/MongoDB-0b0f14?logo=mongodb&logoColor=47A248)
+![Stripe](https://img.shields.io/badge/Stripe-0b0f14?logo=stripe&logoColor=635BFF)
+![Google Gemini](https://img.shields.io/badge/Google_Gemini-0b0f14?logo=googlegemini&logoColor=8E75B2)
+![JWT](https://img.shields.io/badge/JWT_with_jose-0b0f14?logo=jsonwebtokens&logoColor=white)
+
+[Purpose](#purpose) · [Features](#key-features) · [Authentication](#how-better-auth-is-verified) · [Payments](#how-a-payment-is-confirmed) · [API](#api-endpoints) · [Database](#database-design) · [Run it](#run-it-locally)
+
+</div>
+
+---
+
+## Purpose
+
+PixelMart lets independent creators sell digital files and lets buyers download them safely. This server makes every decision that matters: what a product costs, who may see or download a file, whether an order is really paid, and what each role is allowed to do. Sign-in happens in the [Next.js client](https://github.com/febappi/PixelMart) with Better Auth, and this server verifies the tokens it issues.
+
+## Key features
+
+| | |
+|---|---|
+| **Search, filter, sort, paginate** | `GET /products` combines `q`, `category`, `minPrice`, `maxPrice`, `rating`, `fileType`, `sort` and `page` in one MongoDB query, and returns the total, page, page size and page count. |
+| **Private product files** | Checked for type and size (4 MB), stored in MongoDB GridFS, and streamed only to a paid buyer, the owner or an admin. The product keeps only the file's id. |
+| **Stripe payments** | Prices come from the database. An order is paid only after Stripe confirms it. |
+| **Role-based access** | Reusable middleware checks the token and the role, and handlers check ownership. |
+| **Dashboard statistics** | Aggregation pipelines calculate revenue, earnings, ratings, best sellers, registrations and categories. |
+| **10% commission, 90% earnings** | Saved on every order item when it is sold, after any discount. |
+| **AI recommendations and chat** | Google Gemini ranks real products from the database and explains why. Every id it returns is checked, requests are rate limited, and keyword matches take over if the AI is unavailable. |
+| **Coupons** | Expiry date, minimum order, usage limit and one use per buyer, checked again at checkout. |
+| **Verified reviews** | Only paid buyers, once per product. Ratings are recalculated on every change, and an admin needs a reason to remove one. |
+| **Seller verification and notifications** | Admins approve verified badges, and buyers hear about updates to products they own. |
+
+<details>
+<summary><b>Safety rules worth knowing</b></summary>
+
+<br>
+
+- The last active admin cannot be demoted or blocked.
+- Blocking a user deletes their sessions, and the API refuses their tokens from then on.
+- A blocked or demoted seller's products leave the marketplace, while past buyers keep their downloads.
+- When a seller replaces a file, past buyers keep the approved one until an admin approves the new one.
+- A buyer has one open checkout at a time, so two tabs cannot charge them twice.
+- Admins cannot mark an order as paid. They can only ask Stripe again.
+
+</details>
 
 ## How Better Auth is verified
+
+```mermaid
+flowchart LR
+    A[Request with<br>Bearer token] --> B{Signature, issuer,<br>audience, expiry}
+    B -- missing, invalid<br>or expired --> X[401]
+    B -- valid --> C[(Load user<br>from MongoDB)]
+    C -- blocked --> Y[403]
+    C -- active --> D{Role allowed?}
+    D -- no --> Y
+    D -- yes --> E{Owns the<br>resource?}
+    E -- no --> Z[403 or 404]
+    E -- yes --> F[Handler runs]
+```
 
 1. The client signs the user in with Better Auth, which stores users and sessions in the shared MongoDB database.
 2. Better Auth's JWT plugin gives the browser a 15-minute token signed with an EdDSA key. The issuer and audience are the client's URL.
 3. The client sends it as `Authorization: Bearer <token>`.
-4. `verifyToken` (`src/middleware/verifyToken.js`) checks the signature with `jose`, using Better Auth's public keys from the shared `jwks` collection. If a key is new, it reloads them; the client's `/api/auth/jwks` is the fallback. It also checks the issuer, audience and expiry.
-5. It loads the user by the token's `sub` and takes the **role and blocked status from the database**, not from the token. Missing or invalid tokens get `401`; blocked users get `403`.
-6. Role middleware and ownership checks run after it.
+4. `src/middleware/verifyToken.js` checks it with `jose`, using Better Auth's public keys from the shared `jwks` collection. The client's `/api/auth/jwks` is the fallback.
+5. It finds the user by the token's `sub` and takes the **role and blocked status from the database**, never from the token or the request body.
 
-## Middleware
+### Middleware
 
 | Middleware | Purpose |
 |---|---|
@@ -60,9 +95,34 @@ The Express API for PixelMart, a multi-vendor marketplace for digital products. 
 
 Ownership is checked inside handlers: sellers can only edit, archive or delete their own products, buyers can only see their own orders and edit their own reviews, and a seller cannot buy or review their own product.
 
+## How a payment is confirmed
+
+```mermaid
+sequenceDiagram
+    participant B as Buyer
+    participant S as Express API
+    participant T as Stripe
+    B->>S: Check out (product ids, coupon)
+    S->>S: Price the order from the database
+    S->>T: Create a Checkout session
+    T-->>B: Payment page
+    B->>T: Pays
+    T->>S: Signed webhook
+    S->>S: Order, payment and sales count<br>saved in one transaction
+    B->>S: Success page asks for the result
+    S-->>B: Paid, download unlocked
+```
+
+The success page also asks Stripe directly, so an order is confirmed even if the webhook is late. Both paths are safe to run twice. If a buyer pays and closes the tab, opening My purchases repairs the order.
+
 ## API endpoints
 
-**Public**
+Click a group to open it.
+
+<details>
+<summary><b>Public: catalogue, reviews, creators and AI</b></summary>
+
+<br>
 
 | Method | Path | Description |
 |---|---|---|
@@ -79,7 +139,12 @@ Ownership is checked inside handlers: sellers can only edit, archive or delete t
 | POST | `/ai/chat` | AI assistant: `{ messages: [{ role, content }] }` returns a reply, up to 3 products and a page to visit |
 | GET | `/ai/similar/:productId` | Similar products |
 
-**Signed in**
+</details>
+
+<details>
+<summary><b>Signed in: profile, orders, downloads, reviews and notifications</b></summary>
+
+<br>
 
 | Method | Path | Description |
 |---|---|---|
@@ -90,14 +155,19 @@ Ownership is checked inside handlers: sellers can only edit, archive or delete t
 | POST | `/orders/:id/cancel` | Closes an unpaid order after Stripe is cancelled |
 | GET | `/orders/mine` · `/orders/owned` · `/orders/:id` | Own orders and owned product ids |
 | GET | `/payments/verify?session_id=` | Confirms a payment with Stripe |
-| GET | `/files/products/:id/download` | Private download (owner, admin or paid buyer) |
+| GET | `/files/products/:productId/download` | Private download (owner, admin or paid buyer) |
 | GET | `/reviews/eligibility/:productId` · `/reviews/mine` · `/reviews/pending` | Review status and lists |
 | POST, PATCH, DELETE | `/reviews[/:id]` | Write, edit, delete own review |
 | GET, POST | `/seller-applications/me` · `/seller-applications` | Own application (POST: buyers only) |
 | GET | `/stats/buyer` | Buyer dashboard |
 | GET, POST | `/inbox` · `/inbox/seen` | Notifications and menu counts; mark as read |
 
-**Sellers**
+</details>
+
+<details>
+<summary><b>Sellers: products, files, sales and earnings</b></summary>
+
+<br>
 
 | Method | Path | Description |
 |---|---|---|
@@ -110,7 +180,12 @@ Ownership is checked inside handlers: sellers can only edit, archive or delete t
 | GET | `/reviews/seller` · `/stats/seller` | Reviews and dashboard |
 | GET, POST | `/verifications/me` · `/verifications` | Own verification request |
 
-**Admins**
+</details>
+
+<details>
+<summary><b>Admins: users, approvals, orders, payments and coupons</b></summary>
+
+<br>
 
 | Method | Path | Description |
 |---|---|---|
@@ -127,13 +202,31 @@ Ownership is checked inside handlers: sellers can only edit, archive or delete t
 | GET, PATCH | `/verifications` · `/verifications/:userId` | Review verification requests |
 | GET | `/stats/admin` | Admin dashboard |
 
-**Stripe**
+</details>
+
+<details>
+<summary><b>Stripe webhook</b></summary>
+
+<br>
 
 | Method | Path | Description |
 |---|---|---|
 | POST | `/payments/webhook` | Signed Stripe webhook (`checkout.session.completed`, `async_payment_succeeded`, `async_payment_failed`, `expired`) |
 
+</details>
+
 ## Database design
+
+```mermaid
+erDiagram
+    users ||--o{ products : sells
+    categories ||--o{ products : groups
+    users ||--o{ orders : places
+    orders }o--|{ products : contains
+    orders ||--o{ payments : "confirmed by"
+    users ||--o{ reviews : writes
+    products ||--o{ reviews : receives
+```
 
 The six application collections:
 
@@ -179,7 +272,10 @@ For payments locally, forward Stripe's webhook with the Stripe CLI and put the `
 stripe listen --forward-to localhost:5000/payments/webhook
 ```
 
-## Environment variables
+<details>
+<summary><b>Environment variables</b></summary>
+
+<br>
 
 | Variable | Description |
 |---|---|
@@ -191,9 +287,43 @@ stripe listen --forward-to localhost:5000/payments/webhook
 | `GEMINI_API_KEY` | From [Google AI Studio](https://aistudio.google.com/apikey). Without it, recommendations use keyword matching |
 | `AI_MODEL` | Defaults to `gemini-helium`. If it is overloaded or slow, `gemini-3.5-flash-lite` answers instead |
 
+Env files are ignored by Git; only `.env.example` is committed.
+
+</details>
+
+<details>
+<summary><b>Project structure</b></summary>
+
+<br>
+
+```
+index.js             app setup, CORS, routes and error handling
+scripts/             category seed
+src/
+  config.js          commission, file types and limits
+  db.js              collections, GridFS bucket and indexes
+  middleware/        verifyToken, verifyRole
+  modules/           one folder per feature: products, files, orders, payments,
+                     reviews, users, sellerApplications, verifications,
+                     coupons, inbox, stats, ai, categories
+  utils/             shared helpers and Stripe setup
+```
+
+</details>
+
 ## Deploying to Vercel
 
 1. Import the repository; `vercel.json` routes every request to `index.js`. Add the variables above, with `CLIENT_URL` set to the live client's `https://` URL.
 2. In MongoDB Atlas, allow connections from anywhere (`0.0.0.0/0`), because Vercel's addresses change.
 3. In the Stripe Dashboard, add a webhook endpoint at `https://<your-api>/payments/webhook` for the four `checkout.session.*` events above, and copy its signing secret into `STRIPE_WEBHOOK_SECRET`.
 4. Product files are limited to 4 MB because Vercel rejects request bodies over 4.5 MB.
+
+---
+
+<div align="center">
+
+Built by [Fozle Elahe Bappi](https://github.com/febappi)
+
+**[Open the live site](https://pixelmart-bd.vercel.app)**
+
+</div>
