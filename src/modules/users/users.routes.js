@@ -1,6 +1,6 @@
 import { Router } from 'express'
 import { ROLES } from '../../config.js'
-import { productsCollection, sessionsCollection, usersCollection } from '../../db.js'
+import { productsCollection, reviewsCollection, sessionsCollection, usersCollection } from '../../db.js'
 import verifyToken from '../../middleware/verifyToken.js'
 import { verifyAdmin } from '../../middleware/verifyRole.js'
 import { asyncHandler, buildSearch, cleanText, getPagination, isHttpUrl, pageResult, toObjectId } from '../../utils/helpers.js'
@@ -58,6 +58,11 @@ router.patch('/me', verifyToken, asyncHandler(async (req, res) => {
 
     // Keep the seller name shown on product cards in step
     if (req.user.role === 'seller') await syncSellerListings(req.user.id)
+    // Reviews carry a copy of their writer's name and photo, so a new one reaches them too
+    const reviewer = {}
+    if ('name' in update) reviewer.buyerName = update.name
+    if ('image' in update) reviewer.buyerImage = update.image
+    if (Object.keys(reviewer).length) await reviewsCollection.updateMany({ buyerId: req.user.id }, { $set: reviewer })
     res.send({ message: 'Profile updated.' })
 }))
 
