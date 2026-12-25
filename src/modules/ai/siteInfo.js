@@ -18,7 +18,7 @@ export const SITE_FACTS = [
     'CONTACT',
     `Email: ${CONTACT.email}. Phone: ${CONTACT.phone}. Location: ${CONTACT.address}.`,
     'The Contact page has the same details and a message form, which opens the visitor\'s own email app. No office hours or reply time are published.',
-    'Social links in the footer: GitHub https://github.com/febappi, LinkedIn https://www.linkedin.com/in/febappi, Facebook https://www.facebook.com/febappi.',
+    'Social links in the footer: GitHub https://github.com/febappi, LinkedIn https://www.linkedin.com/in/febappi, Facebook https://www.facebook.com/febappi, X https://x.com/FozleElaheBappi.',
 
     'ABOUT',
     'PixelMart connects independent designers, developers and writers with people who need digital assets: website templates, UI kits, source code, graphics, fonts, e-books and presentation templates.',
